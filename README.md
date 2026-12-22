@@ -25,7 +25,31 @@ Django 4.2+ · Django REST Framework · django-filter · SQLite（生产可切 P
 
 ---
 
-## 数据模型设计
+## 架构与请求链路
+
+```mermaid
+flowchart LR
+    U[浏览器 / 前端] --> AUTH[Django auth<br/>Session + 四级角色 RBAC]
+    AUTH --> VT[ViewSet<br/>成员/项目/成果/资料]
+    VT --> PERM[CanEditContent<br/>接口级 + 对象级权限]
+    PERM --> SER[Serializer<br/>校验 / 序列化]
+    SER --> ORM[Django ORM<br/>7 张表]
+    VT --> AUDIT[data_audit service<br/>上传即核对]
+    AUDIT --> ISSUE[AuditIssue 落库<br/>可追溯 / 可筛选]
+    ORM --> DB[(SQLite / PostgreSQL)]
+
+    style U fill:#e8f0fe,stroke:#4285f4
+    style PERM fill:#fce8e6,stroke:#ea4335
+    style AUDIT fill:#e6f4ea,stroke:#34a853
+    style DB fill:#fef7e0,stroke:#f9ab00
+```
+
+请求链路：`鉴权 → ViewSet 分发 → 接口级权限 → 对象级权限 → Serializer 校验 → ORM 读写`。
+资料上传额外经过 `data_audit` 核对服务，问题落库成 `AuditIssue`，老师可在后台按状态筛选复核。
+
+---
+
+## 数据模型设计（面试重点）
 
 ```
 Profile  ──1:1── User        # 角色扩展：admin / mentor / student / guest
@@ -36,7 +60,7 @@ Document ──N:1── User        # 上传的资料文件
 AuditIssue ──N:1── Document  # 自动核对发现的问题
 ```
 
-**几个设计决策**：
+**几个设计决策（被追问时这样答）**：
 
 1. **不自己造用户系统**，用 Django 内置 `User` + `OneToOne Profile` 扩展角色。理由：认证/密码/会话是成熟能力，复用框架、只加领域字段，减少 bug 面。
 2. **作者关系用显式 through 表** `Authorship`，而不是简单 M2M。理由：学术场景里作者顺序和通讯作者有业务含义，中间表能存 `order` 和 `is_corresponding`，并加唯一约束防止重复署名。
@@ -72,6 +96,46 @@ AuditIssue ──N:1── Document  # 自动核对发现的问题
 
 所有列表默认分页，每页 10 条。
 
+### 接口响应示例（契约示意）
+
+成果列表 `GET /api/publications/?year=2025&pub_type=journal`：
+
+```json
+{
+  "count": 1,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": 12,
+      "title": "A Novel Method for ...",
+      "year": 2025,
+      "pub_type": "journal",
+      "authors": [
+        {"member": 3, "name": "张三", "order": 1, "is_corresponding": true},
+        {"member": 7, "name": "李四", "order": 2, "is_corresponding": false}
+      ]
+    }
+  ]
+}
+```
+
+`authors` 来自显式 `Authorship` 中间表，保留了作者顺序和通讯作者标记——这是简单 M2M 做不到的。
+
+资料上传 `POST /api/documents/` 后，响应里带核对状态，问题可通过 `/api/audit-issues/` 查询：
+
+```json
+{
+  "id": 30, "title": "实验数据汇总", "filename": "data.xlsx",
+  "audit_status": "warning",
+  "issues": [
+    {"level": "warning", "field": "category", "message": "未填写材料分类，可能影响汇总口径"}
+  ]
+}
+```
+
+> 注：以上为接口契约示意；本机 DRF 预装包不完整，完整 API 测试需在正常 DRF 环境运行（见下方测试说明）。
+
 ---
 
 ## 本地运行
@@ -104,19 +168,20 @@ python manage.py test research
 
 ---
 
-## 数据核对工具
+## 数据核对工具（对应简历里"800+ 份材料、效率提升 40%"）
+
 `research/services/data_audit.py` 是从独立 Python 工具里抽出的纯函数：
 
 - 检查标题、文件类型白名单、文件大小、分类口径；
 - 返回结构化的 `Issue(level, field_name, message)` 和 `audit_status`；
 - 上传时由 `DocumentViewSet.perform_create` 在一个事务里写入文档 + 审计问题。
 
-**为什么这样设计**：
+**为什么这样设计（面试话术）**：
 把核对逻辑做成可复用的 service，而不是脚本里的硬编码。这样同一套规则既能在上传时实时跑，也能用 management command 对历史材料批量回填；规则改动只改一处。这正体现了我把「数据处理与分析」能力工程化落地的思路。
 
 ---
 
-## 部署说明
+## 部署说明（真实项目做法）
 
 - 开发：SQLite + `runserver`；
 - 生产：PostgreSQL + Gunicorn + Nginx，静态资源 `collectstatic` 后由 Nginx 托管，媒体文件走对象存储；
@@ -125,7 +190,7 @@ python manage.py test research
 
 ---
 
-## 说明
+## 诚实说明
 
 - 这是**还原版骨架**，用于展示设计思路与代码组织，不是原始生产代码（涉及课题组数据未放出）。
 - SQLite 是为本地零配置；真实项目生产库用 PostgreSQL。
