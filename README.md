@@ -25,7 +25,7 @@ Django 4.2+ · Django REST Framework · django-filter · SQLite（生产可切 P
 
 ---
 
-## 数据模型设计（面试重点）
+## 数据模型设计
 
 ```
 Profile  ──1:1── User        # 角色扩展：admin / mentor / student / guest
@@ -36,7 +36,7 @@ Document ──N:1── User        # 上传的资料文件
 AuditIssue ──N:1── Document  # 自动核对发现的问题
 ```
 
-**几个设计决策（被追问时这样答）**：
+**几个设计决策**：
 
 1. **不自己造用户系统**，用 Django 内置 `User` + `OneToOne Profile` 扩展角色。理由：认证/密码/会话是成熟能力，复用框架、只加领域字段，减少 bug 面。
 2. **作者关系用显式 through 表** `Authorship`，而不是简单 M2M。理由：学术场景里作者顺序和通讯作者有业务含义，中间表能存 `order` 和 `is_corresponding`，并加唯一约束防止重复署名。
@@ -104,20 +104,19 @@ python manage.py test research
 
 ---
 
-## 数据核对工具（对应简历里"800+ 份材料、效率提升 40%"）
-
+## 数据核对工具
 `research/services/data_audit.py` 是从独立 Python 工具里抽出的纯函数：
 
 - 检查标题、文件类型白名单、文件大小、分类口径；
 - 返回结构化的 `Issue(level, field_name, message)` 和 `audit_status`；
 - 上传时由 `DocumentViewSet.perform_create` 在一个事务里写入文档 + 审计问题。
 
-**为什么这样设计（面试话术）**：
+**为什么这样设计**：
 把核对逻辑做成可复用的 service，而不是脚本里的硬编码。这样同一套规则既能在上传时实时跑，也能用 management command 对历史材料批量回填；规则改动只改一处。这正体现了我把「数据处理与分析」能力工程化落地的思路。
 
 ---
 
-## 部署说明（真实项目做法）
+## 部署说明
 
 - 开发：SQLite + `runserver`；
 - 生产：PostgreSQL + Gunicorn + Nginx，静态资源 `collectstatic` 后由 Nginx 托管，媒体文件走对象存储；
@@ -126,7 +125,7 @@ python manage.py test research
 
 ---
 
-## 诚实说明
+## 说明
 
 - 这是**还原版骨架**，用于展示设计思路与代码组织，不是原始生产代码（涉及课题组数据未放出）。
 - SQLite 是为本地零配置；真实项目生产库用 PostgreSQL。
